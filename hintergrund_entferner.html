@@ -1,0 +1,133 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hintergrund entfernen</title>
+<style>
+:root{color-scheme:light;--ink:#17202b;--muted:#667085;--line:#e4e7ec;--accent:#2563eb;--bg:#f5f7fb}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+main{width:min(920px,100% - 32px);margin:38px auto 60px}
+header{text-align:center;margin-bottom:28px}
+h1{font-size:clamp(28px,5vw,42px);line-height:1.1;margin:0 0 10px;letter-spacing:-.04em}
+header p{margin:0;color:var(--muted)}
+.panel{background:#fff;border:1px solid var(--line);border-radius:20px;padding:clamp(18px,4vw,30px);box-shadow:0 10px 35px #1018280a}
+.drop{border:2px dashed #cbd5e1;border-radius:16px;padding:36px 18px;text-align:center;background:#fafcff;transition:.2s}
+.drop.drag{border-color:var(--accent);background:#eff6ff}
+.upload-icon{font-size:34px;margin-bottom:6px}
+button,.file-button{border:0;border-radius:11px;padding:12px 18px;font:600 15px system-ui;cursor:pointer;background:var(--accent);color:white;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+button:disabled{opacity:.45;cursor:not-allowed}
+.file-button{margin-top:12px}
+input[type=file]{display:none}
+.hint{font-size:13px;color:var(--muted);margin:12px 0 0}
+#status{margin:18px 0 0;color:var(--muted);font-size:14px;min-height:22px;text-align:center}
+.progress{height:7px;border-radius:20px;background:#edf0f5;overflow:hidden;margin:10px auto 0;max-width:420px;display:none}
+.progress span{display:block;width:35%;height:100%;background:var(--accent);border-radius:20px;animation:move 1.2s ease-in-out infinite alternate}
+@keyframes move{to{transform:translateX(180%)}}
+.preview-wrap{display:none;margin-top:24px}
+.preview-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
+.preview-head h2{font-size:18px;margin:0}
+.actions{display:flex;gap:9px;flex-wrap:wrap}
+.secondary{background:#eef2f7;color:#27364a}
+#preview{min-height:220px;border:1px solid var(--line);border-radius:14px;overflow:hidden;display:grid;place-items:center;padding:12px;background-color:#fff;background-image:linear-gradient(45deg,#e9edf2 25%,transparent 25%),linear-gradient(-45deg,#e9edf2 25%,transparent 25%),linear-gradient(45deg,transparent 75%,#e9edf2 75%),linear-gradient(-45deg,transparent 75%,#e9edf2 75%);background-size:20px 20px;background-position:0 0,0 10px,10px -10px,-10px 0}
+#preview img{display:block;max-width:100%;max-height:520px;object-fit:contain}
+footer{text-align:center;color:var(--muted);font-size:12px;margin:18px auto 0;max-width:700px}
+@media(max-width:520px){main{margin-top:24px}.drop{padding:28px 14px}.actions{width:100%}.actions button{flex:1}}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>Hintergrund entfernen</h1>
+  <p>Lade ein Bild hoch und erhalte eine PNG-Datei mit transparentem Hintergrund.</p>
+</header>
+<section class="panel">
+  <div class="drop" id="drop">
+    <div class="upload-icon">🖼️</div>
+    <strong>Bild hier ablegen</strong>
+    <div style="color:#667085">oder wähle eine Datei von deinem Gerät aus</div>
+    <label class="file-button" for="file">Bild auswählen</label>
+    <input id="file" type="file" accept="image/*">
+    <p class="hint">Unterstützt JPG, PNG und WEBP. Die Verarbeitung läuft in deinem Browser.</p>
+  </div>
+  <div id="status" role="status" aria-live="polite"></div>
+  <div class="progress" id="progress"><span></span></div>
+  <div class="preview-wrap" id="previewWrap">
+    <div class="preview-head">
+      <h2>Dein freigestelltes Bild</h2>
+      <div class="actions">
+        <button class="secondary" id="reset">Neues Bild</button>
+        <button id="download" disabled>PNG herunterladen ↓</button>
+      </div>
+    </div>
+    <div id="preview"><span id="placeholder">Hier erscheint das Ergebnis.</span></div>
+  </div>
+</section>
+<footer>Für die Hintergrundentfernung wird beim ersten Start ein KI-Modell geladen. Dafür ist eine Internetverbindung erforderlich. Je nach Bild und Gerät kann die Verarbeitung etwas dauern.</footer>
+</main>
+<script type="module">
+const fileInput=document.getElementById('file');
+const drop=document.getElementById('drop');
+const statusEl=document.getElementById('status');
+const progress=document.getElementById('progress');
+const previewWrap=document.getElementById('previewWrap');
+const preview=document.getElementById('preview');
+const downloadBtn=document.getElementById('download');
+let resultUrl=null;
+let originalUrl=null;
+let currentName='bild';
+
+function setStatus(message,loading=false){
+  statusEl.textContent=message;
+  progress.style.display=loading?'block':'none';
+}
+function clearResult(){
+  if(resultUrl)URL.revokeObjectURL(resultUrl);
+  if(originalUrl)URL.revokeObjectURL(originalUrl);
+  resultUrl=null;originalUrl=null;
+  downloadBtn.disabled=true;
+  preview.innerHTML='<span id="placeholder">Hier erscheint das Ergebnis.</span>';
+}
+async function processFile(file){
+  if(!file || !file.type.startsWith('image/')){setStatus('Bitte wähle eine gültige Bilddatei aus.');return;}
+  clearResult();
+  currentName=(file.name.replace(/\.[^.]+$/,'')||'bild')+'-ohne-hintergrund';
+  originalUrl=URL.createObjectURL(file);
+  previewWrap.style.display='block';
+  setStatus('KI-Modell wird geladen und der Hintergrund wird entfernt …',true);
+  downloadBtn.disabled=true;
+  try{
+    const {removeBackground}=await import('https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.5.5/+esm');
+    const blob=await removeBackground(file,{
+      model:'medium',
+      output:{format:'image/png',quality:1}
+    });
+    resultUrl=URL.createObjectURL(blob);
+    const img=document.createElement('img');
+    img.alt='Bild mit entferntem Hintergrund';
+    img.src=resultUrl;
+    preview.replaceChildren(img);
+    downloadBtn.disabled=false;
+    setStatus('Fertig! Du kannst das freigestellte Bild jetzt herunterladen.');
+  }catch(error){
+    console.error(error);
+    setStatus('Die Hintergrundentfernung hat nicht funktioniert. Prüfe deine Internetverbindung und versuche es erneut.');
+  }
+}
+fileInput.addEventListener('change',e=>processFile(e.target.files[0]));
+['dragenter','dragover'].forEach(name=>drop.addEventListener(name,e=>{e.preventDefault();drop.classList.add('drag');}));
+['dragleave','drop'].forEach(name=>drop.addEventListener(name,e=>{e.preventDefault();drop.classList.remove('drag');}));
+drop.addEventListener('drop',e=>processFile(e.dataTransfer.files[0]));
+document.getElementById('reset').addEventListener('click',()=>{
+  clearResult();fileInput.value='';previewWrap.style.display='none';setStatus('');
+});
+downloadBtn.addEventListener('click',()=>{
+  if(!resultUrl)return;
+  const a=document.createElement('a');a.href=resultUrl;a.download=currentName+'.png';
+  document.body.appendChild(a);a.click();a.remove();
+});
+window.addEventListener('beforeunload',()=>{if(resultUrl)URL.revokeObjectURL(resultUrl);if(originalUrl)URL.revokeObjectURL(originalUrl);});
+</script>
+</body>
+</html>
